@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>匹克球計分程式 v8.6（起始發球箭頭＋賽制鎖定＋發球流程）</title>
+<style>
+  :root{
+    --bg-left:#1e4ed8;
+    --bg-right:#dc2626;
+    --card:rgba(21,26,34,.94);
+    --muted:#9aa4b2;
+    --text:#e6ebf2;
+    --gold:#ffd85e;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    font-family:system-ui,-apple-system,Segoe UI,Roboto,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+    background: linear-gradient(to right, var(--bg-left) 0 50%, var(--bg-right) 50% 100%);
+    color:var(--text);
+    display:flex; align-items:center; justify-content:center;
+    position:relative;
+  }
+  body::after{
+    content:""; position:fixed; inset:0;
+    background: radial-gradient(120% 100% at 50% 0%, rgba(0,0,0,.12), rgba(0,0,0,.28));
+    pointer-events:none;
+  }
+  .wrap{ width:100%; max-width:1280px; padding:16px; }
+  .app{
+    display:grid;
+    grid-template-columns:1fr 180px 1fr;
+    gap:0;
+    align-items:center;
+    justify-content:center;
+  }
+  .panel{
+    background:var(--card);
+    border-radius:20px;
+    padding:20px;
+    box-shadow:0 6px 30px rgba(0,0,0,.35);
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:14px;
+    min-height:520px;
+  }
+  .team-name{
+    font-size:20px; font-weight:800;
+    outline:none; border:none; background:transparent; color:var(--text);
+    text-align:center; border-bottom:1px dashed transparent;
+    padding:4px 8px; border-radius:8px; width:100%;
+    transition: color .15s, transform .15s;
+  }
+  .players{ display:flex; gap:8px; width:100%; justify-content:center; flex-wrap:wrap; }
+  .player{ width:calc(50% - 4px); min-width:130px; text-align:center; padding:8px 10px; border-radius:10px; border:1px solid #2a3444; background:#111827; color:#cbd5e1; outline:none; transition: color .15s, transform .15s; }
+  .player:focus, .team-name:focus{ border-color:#3b82f6; box-shadow:0 0 0 2px rgba(59,130,246,.3); }
+  .score{ font-size:96px; font-weight:900; line-height:1; margin:8px 0; }
+  .serve-badge{ font-size:18px; padding:10px 16px; border-radius:999px; background:#1f2733; color:var(--muted); border:1px solid #2a3444; display:flex; align-items:center; gap:10px; }
+  .serve-badge.active{ color:#0f1b12; background:linear-gradient(180deg,#7be2a7,#5dd194); border-color:#6ad69f; }
+  .controls{ display:flex; gap:12px; }
+  button{ cursor:pointer; border:none; border-radius:14px; padding:14px 18px; background:#1f2733; color:#fff; font-size:18px; font-weight:700; box-shadow:0 6px 18px rgba(0,0,0,.25); transition:.15s; min-height:48px; }
+  button:disabled{ opacity:.45; cursor:not-allowed; }
+  .btn-plus{ background:linear-gradient(180deg,#7be2a7,#61d59a); color:#0b1510; }
+  .btn-minus{ background:linear-gradient(180deg,#ffd0d3,#f39ea4); color:#3b0b0f; }
+  .btn-next{ background:linear-gradient(180deg,#dbe7ff,#a0c3ff); color:#0d1a2b; }
+
+  .center-stack{
+    height:100%;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px;
+  }
+  /* 起始發球箭頭 */
+  .start-btn{
+    display:flex; align-items:center; justify-content:center;
+    font-size:18px; font-weight:900; padding:6px 12px; min-height:auto;
+    border-radius:999px;
+    background:linear-gradient(180deg,#ffe08a,#facc15);
+    color:#3b2f00; border:2px solid rgba(161,98,7,.6);
+    box-shadow:0 10px 18px rgba(161,98,7,.35);
+    width:auto;
+  }
+  .start-btn .arrow{ font-size:20px; margin:0 6px; }
+  .start-btn .label{ font-size:14px; opacity:.95; }
+  .start-btn.toright .arrow{ transform:rotate(0deg); }  /* 指向右（B側） */
+  .start-btn.toleft .arrow{ transform:rotate(180deg); } /* 指向左（A側） */
+
+  .mode-btn{
+    font-size:16px; font-weight:900; padding:8px 12px; min-height:auto;
+    border-radius:999px; background:linear-gradient(180deg,#f7f7f7,#e1e7ff); color:#0d1a2b;
+    border:2px solid rgba(80,100,160,.5);
+    box-shadow:0 8px 18px rgba(0,0,0,.18);
+  }
+  .switch-serve{
+    width:160px; height:160px;
+    border-radius:999px; font-size:22px; font-weight:900;
+    background: radial-gradient(100% 100% at 70% 25%, #7be2a7 0%, #54c78c 70%);
+    color:#052612;
+    border:6px solid rgba(16,58,36,.9);
+    text-shadow:0 1px 0 rgba(255,255,255,.35);
+    box-shadow:0 18px 40px rgba(31,196,124,.35), inset 0 6px 16px rgba(255,255,255,.25);
+  }
+  .switch-serve.ended{ background: radial-gradient(100% 100% at 70% 25%, #ff9090 0%, #d94b4b 70%); color:#fff; border-color:#911; text-shadow:none; }
+  .hint{ font-size:13px; color:var(--muted); text-align:center; max-width:260px; }
+  .toolbar{ display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+  .tiny{ font-size:14px; padding:10px 12px; border-radius:10px; min-height:44px; }
+  .overlay{ position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.55); color:#fff; font-size:32px; font-weight:900; z-index:100; text-align:center; }
+  .toast{
+    position:fixed; top:16px; left:50%; transform:translateX(-50%);
+    background:rgba(22,27,34,.92); color:#fff; padding:10px 14px; border-radius:999px;
+    font-weight:800; font-size:14px; box-shadow:0 6px 18px rgba(0,0,0,.35); z-index:300; display:none;
+  }
+  .top-banner{
+    position:fixed; top:0; left:0; right:0;
+    display:none; flex-direction:column; align-items:center; gap:6px;
+    background:rgba(10,14,22,.92); backdrop-filter: blur(4px);
+    color:#fff; padding:10px; z-index:200; text-align:center;
+    box-shadow: 0 6px 20px rgba(0,0,0,.35);
+  }
+  .top-line{ font-size:16px; font-weight:800; }
+  .top-win{ font-size:18px; font-weight:900; color:#ffe08a; }
+
+  /* 高亮選定的起始隊伍（名稱金色＋隊員稍大） */
+  .gold { color: var(--gold) !important; }
+  .player.gold { transform: scale(1.06); font-weight:800; }
+  .team-name.gold { transform: scale(1.04); }
+
+  html, body { touch-action: manipulation; }
+  button, .btn-plus, .btn-minus, .switch-serve, .player, .team-name, .mode-btn, .start-btn { touch-action: manipulation; }
+  button, input { -webkit-tap-highlight-color: transparent; }
+
+  @media (max-width:900px){
+    .app{ grid-template-columns:minmax(0,1fr) 140px minmax(0,1fr); gap:8px; }
+    .wrap{ padding:10px; }
+    .panel{ padding:14px; min-height:unset; }
+    .score{ font-size:clamp(48px, 14vw, 80px); }
+    .player{ min-width:100px; }
+    .switch-serve{ width:120px; height:120px; font-size:18px; }
+    .tiny{ font-size:13px; padding:8px 10px; min-height:40px; }
+    .center-stack{ height:auto; }
+    .top-line{ font-size:14px; }
+    .top-win{ font-size:16px; }
+  }
+  @media (max-width:420px){
+    .app{ grid-template-columns:minmax(0,1fr) 116px minmax(0,1fr); gap:6px; }
+    .team-name{ font-size:16px; }
+    button{ font-size:15px; padding:8px 10px; }
+    .serve-badge{ font-size:14px; padding:8px 10px; }
+  }
+</style>
+</head>
+<body>
+<div id="topBanner" class="top-banner">
+  <div id="topLine" class="top-line"></div>
+  <div id="topWin" class="top-win"></div>
+</div>
+<div id="toast" class="toast"></div>
+<div class="wrap">
+<div class="app">
+  <section class="panel">
+    <input id="leftName" class="team-name" value="A隊" />
+    <div class="players">
+      <input id="leftP1" class="player" placeholder="隊員A1" value="隊員A1">
+      <input id="leftP2" class="player" placeholder="隊員A2" value="隊員A2">
+    </div>
+    <div class="score" id="leftScore">0</div>
+    <div class="serve-badge" id="leftServeBadge">發球順位：<span id="leftServeStep">—</span></div>
+    <div class="controls">
+      <button class="btn-minus" id="leftMinus">-1</button>
+      <button class="btn-plus" id="leftPlus">+1</button>
+    </div>
+    <div class="toolbar">
+      <button class="tiny btn-next" id="leftNextServer">同隊下一位</button>
+      <button class="tiny" id="leftReset">歸零</button>
+    </div>
+  </section>
+
+  <section class="center-stack">
+    <!-- 新增：起始發球隊伍箭頭 -->
+    <button class="start-btn toleft" id="startSideBtn" title="點擊切換起始發球隊伍">
+      <span class="label">起始發球</span>
+      <span class="arrow">➤</span>
+    </button>
+
+    <button class="mode-btn" id="pointsModeBtn" title="點擊切換賽制 11/13/15">賽制: 11</button>
+    <button class="switch-serve" id="switchServe">換邊發球</button>
+    <div class="hint" id="hintText">6 分提醒換場（自動交換）；到 11 分結束並顯示勝隊。<br/>先發球隊從「二位發球」開始。</div>
+    <div class="toolbar">
+      <button class="tiny" id="resetAll">全部重置</button>
+      <button class="tiny" id="swapNames">交換隊名</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <input id="rightName" class="team-name" value="B隊" />
+    <div class="players">
+      <input id="rightP1" class="player" placeholder="隊員B1" value="隊員B1">
+      <input id="rightP2" class="player" placeholder="隊員B2" value="隊員B2">
+    </div>
+    <div class="score" id="rightScore">0</div>
+    <div class="serve-badge" id="rightServeBadge">發球順位：<span id="rightServeStep">—</span></div>
+    <div class="controls">
+      <button class="btn-minus" id="rightMinus">-1</button>
+      <button class="btn-plus" id="rightPlus">+1</button>
+    </div>
+    <div class="toolbar">
+      <button class="tiny btn-next" id="rightNextServer">同隊下一位</button>
+      <button class="tiny" id="rightReset">歸零</button>
+    </div>
+  </section>
+</div>
+</div>
+<div id="overlay" class="overlay" style="display:none;">雙方交換場地</div>
+
+<script>
+// 防雙擊縮放
+(function(){
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', function(e){
+    const now = Date.now();
+    if (now - lastTouchEnd <= 300) e.preventDefault();
+    lastTouchEnd = now;
+  }, {passive:false});
+  document.addEventListener('dblclick', function(e){ e.preventDefault(); }, {passive:false});
+})();
+</script>
+
+<script>
+(function(){
+  const $=id=>document.getElementById(id);
+
+  // ====== 狀態 ======
+  const state={
+    startSide:"left",                // 新增：起始發球隊伍（left/right）
+    servingSide:"left",
+    serveIndex:{left:2,right:null},  // 先發從二位發球開始
+    servedOne:{left:false,right:false},
+    firstSideOutDone:false,
+    score:{left:0,right:0},
+    targetPoints:11,
+    gameEnded:false,
+    swappedAtMid:false,
+    matchStarted:false               // 一旦開始，賽制與起始箭頭鎖定
+  };
+
+  // ====== DOM ======
+  const leftPlus=$("leftPlus"),leftMinus=$("leftMinus"),rightPlus=$("rightPlus"),rightMinus=$("rightMinus");
+  const switchBtn=$("switchServe"),leftStep=$("leftServeStep"),rightStep=$("rightServeStep");
+  const leftBadge=$("leftServeBadge"),rightBadge=$("rightServeBadge");
+  const leftScore=$("leftScore"),rightScore=$("rightScore");
+  const leftNext=$("leftNextServer"),rightNext=$("rightNextServer");
+  const leftReset=$("leftReset"),rightReset=$("rightReset"),resetAll=$("resetAll"),swapNames=$("swapNames");
+  const leftName=$("leftName"),rightName=$("rightName");
+  const leftP1=$("leftP1"),leftP2=$("leftP2"),rightP1=$("rightP1"),rightP2=$("rightP2");
+  const overlay=$("overlay");
+  const toast=$("toast");
+  const topBanner=$("topBanner"), topLine=$("topLine"), topWin=$("topWin");
+  const pointsBtn=$("pointsModeBtn");
+  const startBtn=$("startSideBtn");
+  const hintText=$("hintText");
+
+  // ====== 工具 ======
+  const clamp=n=>Math.max(0,Math.min(99,n|0));
+  const midPoint = ()=> Math.ceil(state.targetPoints/2); // 11→6, 13→7, 15→8
+  const otherSide = s => (s==="left"?"right":"left");
+
+  function showToast(msg){
+    toast.textContent = msg;
+    toast.style.display = "block";
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(()=>{ toast.style.display="none"; }, 1400);
+  }
+
+  function updateHint(){
+    hintText.innerHTML = `${midPoint()} 分提醒換場（自動交換）；到 ${state.targetPoints} 分結束並顯示勝隊。<br/>先發球隊從「二位發球」開始。`;
+  }
+
+  function applyStartHighlight(){
+    // 先移除
+    [leftName,leftP1,leftP2,rightName,rightP1,rightP2].forEach(el=>el.classList.remove("gold"));
+    // 再套用
+    if(state.startSide==="left"){
+      [leftName,leftP1,leftP2].forEach(el=>el.classList.add("gold"));
+      startBtn.classList.add("toleft"); startBtn.classList.remove("toright");
+    }else{
+      [rightName,rightP1,rightP2].forEach(el=>el.classList.add("gold"));
+      startBtn.classList.add("toright"); startBtn.classList.remove("toleft");
+    }
+  }
+
+  function applyStartSide(){
+    // 只有未開始才會調整初始發球的狀態
+    if(state.matchStarted) return;
+    state.servingSide = state.startSide;
+    const other = otherSide(state.startSide);
+    state.serveIndex[state.startSide] = 2;
+    state.serveIndex[other] = null;
+    state.servedOne.left = false; state.servedOne.right = false;
+  }
+
+  function render(){
+    applyStartHighlight();
+    leftScore.textContent=state.score.left; rightScore.textContent=state.score.right;
+    leftStep.textContent=state.serveIndex.left===null?"—":state.serveIndex.left+"位發球";
+    rightStep.textContent=state.serveIndex.right===null?"—":state.serveIndex.right+"位發球";
+    leftBadge.classList.toggle("active",state.servingSide==="left");
+    rightBadge.classList.toggle("active",state.servingSide==="right");
+    leftPlus.disabled=leftMinus.disabled=state.servingSide!=="left"||state.gameEnded;
+    rightPlus.disabled=rightMinus.disabled=state.servingSide!=="right"||state.gameEnded;
+    leftNext.disabled=state.servingSide!=="left"||state.gameEnded;
+    rightNext.disabled=state.servingSide!=="right"||state.gameEnded;
+    if(state.gameEnded){ switchBtn.textContent="比賽結束"; switchBtn.classList.add("ended"); }
+    else{ switchBtn.textContent="換邊發球"; switchBtn.classList.remove("ended"); }
+    pointsBtn.disabled = state.matchStarted || state.gameEnded;
+    startBtn.disabled  = state.matchStarted || state.gameEnded;
+    startBtn.setAttribute("aria-label", state.startSide==="left" ? "起始指向 A 隊" : "起始指向 B 隊");
+    updateHint();
+  }
+
+  function init(){ 
+    state.servingSide = state.startSide || "left";
+    state.serveIndex.left= state.servingSide==="left" ? 2 : null;
+    state.serveIndex.right= state.servingSide==="right" ? 2 : null;
+    state.servedOne.left=false; state.servedOne.right=false;
+    state.score.left=0; state.score.right=0; 
+    state.gameEnded=false; state.swappedAtMid=false; state.firstSideOutDone=false;
+    state.matchStarted=false;
+    pointsBtn.disabled=false; startBtn.disabled=false;
+    pointsBtn.textContent = `賽制: ${state.targetPoints}`;
+    topBanner.style.display="none"; 
+    render(); 
+  }
+
+  function lockMatchStart(){
+    if(!state.matchStarted){
+      state.matchStarted=true;
+      pointsBtn.disabled=true;
+      startBtn.disabled=true;
+      showToast("賽制與起始隊伍已鎖定");
+    }
+  }
+
+  // 僅在允許的情況下才換邊
+  function switchServe(){
+    if(state.gameEnded) return;
+    const side = state.servingSide;
+    const idx = state.serveIndex[side];
+
+    if(!state.firstSideOutDone){
+      if(idx===1){ showToast("目前為『1位發球』，不得換邊。"); return; }
+      // idx 為 2 時允許第一次換邊
+    }else{
+      if(idx===1){ showToast("目前為『1位發球』，不得換邊。"); return; }
+      if(idx===2 && !state.servedOne[side]){
+        showToast("須經過『一位發球』後，於『二位發球』才可換邊。");
+        return;
+      }
+    }
+
+    // 真正換邊
+    const other = otherSide(side);
+    state.servingSide = other;
+    state.serveIndex[side] = null;
+    state.serveIndex[other] = 1;        // 新獲得發球權從一位開始
+    state.servedOne[other] = false;
+    state.firstSideOutDone = true;
+    lockMatchStart();
+    render();
+  }
+
+  function nextServer(side){
+    if(state.gameEnded) return;
+    const cur = state.serveIndex[side];
+    if(cur===1){
+      state.serveIndex[side]=2;
+      state.servedOne[side]=true;
+    }else if(cur===2){
+      state.serveIndex[side]=1;
+      state.servedOne[side]=false;
+    }else{
+      state.serveIndex[side]=1;
+      state.servedOne[side]=false;
+    }
+    render();
+  }
+
+  function swapSidesInfo(){
+    // 中場換場：互換左右顯示與分數/發球資訊（維持規則）
+    [leftName.value, rightName.value] = [rightName.value, leftName.value];
+    [leftP1.value, rightP1.value] = [rightP1.value, leftP1.value];
+    [leftP2.value, rightP2.value] = [rightP2.value, leftP2.value];
+    [state.score.left, state.score.right] = [state.score.right, state.score.left];
+    [state.serveIndex.left, state.serveIndex.right] = [state.serveIndex.right, state.serveIndex.left];
+    [state.servedOne.left, state.servedOne.right] = [state.servedOne.right, state.servedOne.left];
+    state.servingSide = otherSide(state.servingSide);
+    // 起始箭頭是賽前設定，不隨中場交換移動；故不改 state.startSide
+    state.swappedAtMid=true;
+    render();
+  }
+
+  function checkEnd(){
+    if(state.gameEnded) return;
+    if(state.score.left>=state.targetPoints || state.score.right>=state.targetPoints){
+      state.gameEnded=true; render();
+      const aLine = `${leftName.value} ${leftP1.value}/${leftP2.value} ${state.score.left}`;
+      const bLine = `${rightName.value} ${rightP1.value}/${rightP2.value} ${state.score.right}`;
+      topLine.textContent = `${aLine}  :  ${bLine}`;
+      const winner = (state.score.left>state.score.right) ? leftName.value : rightName.value;
+      topWin.textContent = `勝隊：${winner}`;
+      topBanner.style.display="flex";
+    }
+  }
+
+  function checkMidPrompt(){
+    const mid = midPoint();
+    if(!state.swappedAtMid && (state.score.left===mid || state.score.right===mid)){
+      overlay.style.display="flex";
+      setTimeout(()=>{ overlay.style.display="none"; swapSidesInfo(); },2000);
+    }
+  }
+
+  // 事件：賽制切換（未開始才可）
+  pointsBtn.addEventListener('click', ()=>{
+    if(pointsBtn.disabled) return;
+    const next = state.targetPoints===11 ? 13 : (state.targetPoints===13 ? 15 : 11);
+    state.targetPoints = next;
+    pointsBtn.textContent = `賽制: ${next}`;
+    state.swappedAtMid = false;
+    updateHint();
+  });
+
+  // 事件：起始發球箭頭（未開始才可）
+  startBtn.addEventListener('click', ()=>{
+    if(startBtn.disabled) return;
+    state.startSide = otherSide(state.startSide);
+    applyStartSide();
+    render();
+  });
+
+  // 計分（加分視為比賽開始，鎖定按鈕）
+  leftPlus.onclick=()=>{ state.score.left=clamp(state.score.left+1); lockMatchStart(); render(); checkMidPrompt(); checkEnd(); };
+  leftMinus.onclick=()=>{ state.score.left=clamp(state.score.left-1); render(); };
+  rightPlus.onclick=()=>{ state.score.right=clamp(state.score.right+1); lockMatchStart(); render(); checkMidPrompt(); checkEnd(); };
+  rightMinus.onclick=()=>{ state.score.right=clamp(state.score.right-1); render(); };
+
+  // 控制
+  switchBtn.onclick=switchServe;
+  leftNext.onclick=()=>nextServer("left");
+  rightNext.onclick=()=>nextServer("right");
+  leftReset.onclick=()=>{ state.score.left=0; render(); };
+  rightReset.onclick=()=>{ state.score.right=0; render(); };
+  resetAll.onclick=init;
+  swapNames.onclick=()=>{ [leftName.value,rightName.value]=[rightName.value,leftName.value]; };
+
+  init();
+})();</script>
+</body>
+</html>
